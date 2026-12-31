@@ -9,7 +9,7 @@ test("keyboard and escaping",()=>{
     const rows=options.reply_markup.inline_keyboard
     assert.equal(rows.length,1)
     assert.deepEqual(rows[0].map(b=>b.callback_data),["lang:kk","lang:ru","lang:en"])
-    assert.deepEqual(rows[0].map(b=>b.text.startsWith("✅")),[0,1,2].map(j=>j===i))
+    assert.deepEqual(rows[0].map(b=>b.text),["🇰🇿 Қазақша","🇷🇺 Русский","🇬🇧 English"].map((label,j)=>j===i?"✅ "+label:label))
   }
 })
 test("private start, edits and persistence",async()=>{

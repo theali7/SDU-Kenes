@@ -2,7 +2,7 @@ import { Api, GrammyError, InlineKeyboard } from "grammy"
 import type { Update } from "grammy/types"
 
 type Env = { DB: D1Database; BOT_TOKEN: string; WEBHOOK_SECRET: string }
-const labels = { kk: "Қазақша", ru: "Русский", en: "English" }
+const labels = { kk: "🇰🇿 Қазақша", ru: "🇷🇺 Русский", en: "🇬🇧 English" }
 type Lang = keyof typeof labels
 const greetings = {
   kk: `Сәлем, {name}! 👋
