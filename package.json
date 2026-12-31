@@ -1,0 +1,30 @@
+{
+  "name": "sdu-kenes",
+  "version": "1.0.0",
+  "description": "Кеңестің қадірі — дер кезінде айтылғанында.",
+  "scripts": {
+    "test": "node --import tsx --test test.mjs",
+    "build": "npm test && tsc --noEmit --strict --skipLibCheck --target es2022 --module esnext --moduleResolution bundler --types @cloudflare/workers-types worker.ts"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/theali7/SDU-Kenes.git"
+  },
+  "keywords": [],
+  "author": "",
+  "bugs": {
+    "url": "https://github.com/theali7/SDU-Kenes/issues"
+  },
+  "homepage": "https://github.com/theali7/SDU-Kenes#readme",
+  "dependencies": {
+    "grammy": "^1.48.1"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261229.1",
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.18",
+    "typescript": "^7.1.2",
+    "wrangler": "^4.177.0"
+  },
+  "type": "module"
+}

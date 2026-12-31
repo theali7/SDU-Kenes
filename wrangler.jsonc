@@ -1,0 +1,13 @@
+{
+  "name": "sdu-kenes",
+  "main": "worker.ts",
+  "compatibility_date": "2026-01-01",
+  "workers_dev": true,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "sdu-kenes",
+      "database_id": "67d6b0a2-07b3-4bed-b5e8-a33166000b8a"
+    }
+  ]
+}
