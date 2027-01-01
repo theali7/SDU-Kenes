@@ -8,7 +8,7 @@ import { texts } from "./locales.ts"
 
 const langs=["kk","ru","en"]
 const labels=["🇰🇿 Қазақша","🇷🇺 Русский","🇬🇧 English"]
-const off={kk:"🔴 Байланыстырылмаған",ru:"🔴 Не подключён",en:"🔴 Not connected"}
+const off={kk:"Байланыстырылмаған",ru:"Не подключён",en:"Not connected"}
 const checked=lang=>labels.map((label,i)=>langs[i]===lang?"✅ "+label:label)
 const rows=options=>options.reply_markup.inline_keyboard
 const names=options=>rows(options).map(row=>row.map(b=>b.text))

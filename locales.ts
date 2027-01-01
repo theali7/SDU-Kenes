@@ -39,7 +39,7 @@ export const texts: Record<Lang, Texts> = {
     help: `❓ <b>Көмек</b>
 
 SDU Kenes ботындағы қолжетімді командалар:`,
-    notConnected: "🔴 Байланыстырылмаған",
+    notConnected: "Байланыстырылмаған",
     comingSoon: "Бұл мүмкіндік әзірлену үстінде.",
     commands: {
       start: "Ботты іске қосу",
@@ -77,7 +77,7 @@ SDU Kenes ботындағы қолжетімді командалар:`,
     help: `❓ <b>Помощь</b>
 
 Доступные команды бота SDU Kenes:`,
-    notConnected: "🔴 Не подключён",
+    notConnected: "Не подключён",
     comingSoon: "Эта функция находится в разработке.",
     commands: {
       start: "Запустить бота",
@@ -115,7 +115,7 @@ Language: {language}`,
     help: `❓ <b>Help</b>
 
 Available SDU Kenes bot commands:`,
-    notConnected: "🔴 Not connected",
+    notConnected: "Not connected",
     comingSoon: "This feature is under development.",
     commands: {
       start: "Start the bot",
