@@ -28,6 +28,21 @@ type SduTexts = {
   days: string[]
 }
 
+type CalendarTexts = {
+  title: string
+  // The button names are the ones Moodle shows; SDU Moodle is in English.
+  howTo: string
+  none: string
+  importedAt: string
+  exportedAt: string
+  refresh: string
+  privateLink: string
+  privateLinkDelete: string
+  results: Record<"imported" | "same" | "older" | "invalid" | "failed", string>
+  buttons: Record<"open" | "export" | "delete", string>
+  months: string[]
+}
+
 type Texts = {
   label: string
   welcome: string
@@ -44,6 +59,7 @@ type Texts = {
   account: string
   linkUnavailable: Record<Provider, string>
   sdu: SduTexts
+  calendar: CalendarTexts
   commands: Record<Command, string>
   buttons: Record<"connect" | "profile" | "language" | "settings" | "back" | "openPortal" | "linkAccount" | "signIn" | "disconnect", string>
 }
@@ -137,6 +153,32 @@ SDU Kenes ботындағы қолжетімді командалар:`,
         other: "Семестрі көрсетілмеген"
       },
       days: ["Дүйсенбі", "Сейсенбі", "Сәрсенбі", "Бейсенбі", "Жұма", "Сенбі", "Жексенбі"]
+    },
+    calendar: {
+      title: "Moodle дедлайндары",
+      howTo: `Дедлайндарды көру үшін Moodle күнтізбесін файл ретінде жіберіңіз:
+
+1. «Moodle күнтізбесін ашу» батырмасын басып, Moodle-ға кіріңіз.
+2. «All events» және «Recent and next 60 days» дегенді таңдаңыз.
+3. «Export» батырмасын басыңыз.
+4. Жүктелген .ics файлын осы чатқа жіберіңіз.
+
+«Get calendar URL» сілтемесін жібермеңіз: ол күнтізбеңізді құпиясөзсіз ашады.`,
+      none: "Алдағы дедлайн жоқ.",
+      importedAt: "Күнтізбе импорты: {time}",
+      exportedAt: "Файл Moodle-дан алынған: {time}",
+      refresh: "Уақыт Қазақстан бойынша. Тізім өздігінен жаңармайды. Жаңарту үшін жаңа файл жіберіңіз.",
+      privateLink: "Бұл сілтеме күнтізбеңізді құпиясөзсіз ашады, сондықтан хабарламаңызды өшірдім. Оның орнына .ics файлын жіберіңіз.",
+      privateLinkDelete: "Бұл сілтеме күнтізбеңізді құпиясөзсіз ашады. Хабарламаны өшіріп, оның орнына .ics файлын жіберіңіз.",
+      results: {
+        imported: "Күнтізбе импортталды.",
+        same: "Бұл файл бұрын импортталған. Ештеңе өзгерген жоқ.",
+        older: "Бұл файл қазіргі импорттан ескі. Тізім өзгерген жоқ.",
+        invalid: "Бұл файл Moodle күнтізбесіне ұқсамайды. Moodle-дан алынған .ics файлын жіберіңіз.",
+        failed: "Файлды ашу мүмкін болмады. Қайта жіберіп көріңіз."
+      },
+      buttons: { open: "Дедлайндар", export: "Moodle күнтізбесін ашу", delete: "Импортты өшіру" },
+      months: ["қаңтар", "ақпан", "наурыз", "сәуір", "мамыр", "маусым", "шілде", "тамыз", "қыркүйек", "қазан", "қараша", "желтоқсан"]
     },
     commands: {
       start: "Ботты іске қосу",
@@ -245,6 +287,32 @@ SDU Kenes ботындағы қолжетімді командалар:`,
       },
       days: ["Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота", "Воскресенье"]
     },
+    calendar: {
+      title: "Дедлайны Moodle",
+      howTo: `Чтобы увидеть дедлайны, отправьте календарь Moodle файлом:
+
+1. Нажмите «Открыть календарь Moodle» и войдите в Moodle.
+2. Выберите «All events» и «Recent and next 60 days».
+3. Нажмите «Export».
+4. Отправьте скачанный файл .ics в этот чат.
+
+Не отправляйте ссылку «Get calendar URL»: она открывает ваш календарь без пароля.`,
+      none: "Предстоящих дедлайнов нет.",
+      importedAt: "Импорт календаря: {time}",
+      exportedAt: "Файл выгружен из Moodle: {time}",
+      refresh: "Время казахстанское. Список не обновляется сам. Чтобы обновить его, отправьте новый файл.",
+      privateLink: "Эта ссылка открывает ваш календарь без пароля, поэтому я удалил сообщение. Отправьте вместо неё файл .ics.",
+      privateLinkDelete: "Эта ссылка открывает ваш календарь без пароля. Удалите сообщение и отправьте вместо неё файл .ics.",
+      results: {
+        imported: "Календарь импортирован.",
+        same: "Этот файл уже импортирован. Ничего не изменилось.",
+        older: "Этот файл старше текущего импорта. Список не изменён.",
+        invalid: "Это не похоже на календарь Moodle. Отправьте файл .ics, скачанный из Moodle.",
+        failed: "Не удалось открыть файл. Отправьте его ещё раз."
+      },
+      buttons: { open: "Дедлайны", export: "Открыть календарь Moodle", delete: "Удалить импорт" },
+      months: ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"]
+    },
     commands: {
       start: "Запустить бота",
       connect: "Подключить аккаунты",
@@ -351,6 +419,32 @@ The data you ask for appears in this chat. The link works for 10 minutes. Do not
         other: "Semester not given"
       },
       days: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    },
+    calendar: {
+      title: "Moodle deadlines",
+      howTo: `To see your deadlines, send your Moodle calendar as a file:
+
+1. Press "Open Moodle calendar" and sign in to Moodle.
+2. Choose "All events" and "Recent and next 60 days".
+3. Press "Export".
+4. Send the downloaded .ics file to this chat.
+
+Do not send the "Get calendar URL" link. It opens your calendar without a password.`,
+      none: "No upcoming deadlines.",
+      importedAt: "Calendar import: {time}",
+      exportedAt: "File exported from Moodle: {time}",
+      refresh: "Times are in Kazakhstan time. This list does not update itself. To refresh it, send a new file.",
+      privateLink: "That link opens your calendar without a password, so I deleted your message. Send the .ics file instead.",
+      privateLinkDelete: "That link opens your calendar without a password. Delete your message and send the .ics file instead.",
+      results: {
+        imported: "Calendar imported.",
+        same: "This file was already imported. Nothing changed.",
+        older: "This file is older than your current import. The list was not changed.",
+        invalid: "This does not look like a Moodle calendar. Send the .ics file you exported from Moodle.",
+        failed: "The file could not be opened. Please send it again."
+      },
+      buttons: { open: "Deadlines", export: "Open Moodle calendar", delete: "Delete import" },
+      months: ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
     },
     commands: {
       start: "Start the bot",

@@ -58,6 +58,10 @@ Moodle әкімшісі ботты сыртқы құрал (External tool) ре�
 
 LTI мәндері берілмесе, бот Moodle-дың кіріктірілген OAuth 2 серверін қолдана алады. Клиент: confidential, grant `authorization_code` және `refresh_token`, PKCE міндетті, scope `core_user:user:read:self`, redirect URI `https://<worker домені>/oauth/moodle/callback`. Worker мәндері: `MOODLE_URL` (әдетте сайт мекенжайы мен `/r.php`), `MOODLE_CLIENT_ID`, `MOODLE_CLIENT_SECRET` (тек `wrangler secret put` арқылы).
 
+### Moodle дедлайндары: күнтізбе импорты
+
+`/connect` → Moodle → «Дедлайндар». Студент Moodle-дан күнтізбесін `.ics` файлы ретінде алып, ботқа жібереді. Аккаунт байланыстырылмайды, құпиясөз де, сілтеме де керек емес. Толығырақ: [docs/moodle-deadlines.md](docs/moodle-deadlines.md).
+
 ### MySDU: SDU Platform
 
 MySDU-дың ресми API құжаты табылмаған. Байланыстыру тәуелсіз SDU Platform қызметі арқылы жасалған және әзірге өшірулі: провайдердің домені істемейді. Контракт, жергілікті сынақ және қосу реті — [docs/sdu-platform.md](docs/sdu-platform.md).

@@ -6,7 +6,7 @@ import { handle } from "./worker.ts"
 const rows=options=>options.reply_markup.inline_keyboard
 
 // Runs updates against real SQLite and records every Telegram API call.
-const migration=["0001_accounts","0002_sdu_platform"].map(n=>readFileSync(`migrations/${n}.sql`,"utf8")).join("\n")
+const migration=["0001_accounts","0002_sdu_platform","0003_calendar_imports"].map(n=>readFileSync(`migrations/${n}.sql`,"utf8")).join("\n")
 export function setup(user={},{before="",moodle,sdu,migrated=true}={}){
  const sql=new DatabaseSync(":memory:")
  sql.exec(before+(migrated?migration:""))
@@ -28,11 +28,15 @@ export function setup(user={},{before="",moodle,sdu,migrated=true}={}){
   if(name==="editMessageText") screen=args[3]
  }
  const api=Object.fromEntries(["sendMessage","editMessageText","answerCallbackQuery","setMyCommands"].map(n=>[n,record(n)]))
+ api.deleteMessage=async(...args)=>{await record("deleteMessage")(...args);return true}
+ api.token="1:test"
+ api.getFile=async id=>({file_path:id})
  const run=async update=>{ calls.length=0; await handle(update,db,api,moodle,sdu); return [...calls] }
  const chat={id:1,type:"private"}
  return {
   sql, db, api, errors, from,
   send:(text,c=chat)=>run({message:{from,chat:c,text,message_id:5}}),
+  upload:(name,size=1000)=>run({message:{from,chat,message_id:5,document:{file_id:name,file_name:name,file_size:size}}}),
   click:(data,c=chat)=>run({callback_query:{id:"q",from,data,message:{chat:c,message_id:9,reply_markup:screen?.reply_markup}}}),
   press(label){
    const button=rows(screen).flat().find(b=>b.text===label)

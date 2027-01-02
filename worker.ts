@@ -1,8 +1,9 @@
 import { Api, GrammyError, InlineKeyboard } from "grammy"
 import type { Update } from "grammy/types"
+import { deleteCalendar, importCalendar, readCalendar } from "./calendar"
 import { connectedAccounts as linkedAccounts, disconnect, finishConnect, forgetCode, moodleConfig, moodlePage, startMoodle, type Moodle, type MoodleEnv } from "./connect"
 import { commandNames, texts, type Command, type Lang, type Provider } from "./locales"
-import { accounts, commandPath, linkScreen, messageScreen, render, sduConfirmScreen, sduConsentScreen, sduDataScreens } from "./screens"
+import { accounts, commandPath, deadlineScreens, linkScreen, messageScreen, render, sduConfirmScreen, sduConsentScreen, sduDataScreens } from "./screens"
 import { cancelSdu, cleanUpSdu, confirmSdu, disconnectSdu, readSdu, sduConfig, sduConnected, sduIdentity, sduPage, startSdu, type Sdu, type SduData, type SduEnv } from "./sdu"
 
 type Env = MoodleEnv & SduEnv & { DB: D1Database; BOT_TOKEN: string; WEBHOOK_SECRET: string }
@@ -43,24 +44,43 @@ export async function handle(update: Update, db: D1Database, api: Api, moodle?: 
 
   const command = update.message?.text?.match(/^\/(start|connect|profile|language|help)(?:@sdu_kenes_bot)?(?:\s|$)/i)?.[1]?.toLowerCase() as Command | undefined
   // "lang:ru" comes from the welcome screen, "lang:ru:wcsl" from the language screen.
-  const [, newLang, langPath = "w"] = cb?.data?.match(/^lang:(kk|ru|en)(?::(w[cplshum]{0,7}))?$/) ?? []
+  const [, newLang, langPath = "w"] = cb?.data?.match(/^lang:(kk|ru|en)(?::(w[cplshumd]{0,8}))?$/) ?? []
   // "connect:mysdu" and "connect:moodle" come from messages sent by earlier versions.
-  const goPath = cb?.data?.match(/^go:(w[cplshum]{0,7})$/)?.[1]
+  const goPath = cb?.data?.match(/^go:(w[cplshumd]{0,8})$/)?.[1]
     ?? { "connect:mysdu": "wcu", "connect:moodle": "wcm" }[cb?.data ?? ""]
-  const [, linkProvider, linkPath] = cb?.data?.match(/^link:(mysdu|moodle):(w[cplshum]{0,7})$/) ?? []
-  const [, offProvider, offPath] = cb?.data?.match(/^disconnect:(mysdu|moodle):(w[cplshum]{0,7})$/) ?? []
+  const [, linkProvider, linkPath] = cb?.data?.match(/^link:(mysdu|moodle):(w[cplshumd]{0,8})$/) ?? []
+  const [, offProvider, offPath] = cb?.data?.match(/^disconnect:(mysdu|moodle):(w[cplshumd]{0,8})$/) ?? []
   // The one-time code from the page that Moodle returns to after sign-in.
   const connectCode = update.message?.text?.match(/^\/start c_([\w-]{43})$/)?.[1]
-  const [, sduKind, sduPath] = cb?.data?.match(/^sdu:(profile|schedule|transcript):(w[cplshum]{0,7})$/) ?? []
+  const [, sduKind, sduPath] = cb?.data?.match(/^sdu:(profile|schedule|transcript):(w[cplshumd]{0,8})$/) ?? []
   // The same kind of code, for SDU Platform. It only opens a question; "sdu:yes" connects.
   const sduCode = update.message?.text?.match(/^\/start s_([\w-]{43})$/)?.[1]
   const [, sduAnswer, sduAnswerCode] = cb?.data?.match(/^sdu:(yes(?=:)|no$)(?::([\w-]{43}))?$/) ?? []
-  if (cb ? !newLang && !goPath && !linkProvider && !offProvider && !sduKind && !sduAnswer : !command) return
+  const calendarPath = cb?.data?.match(/^calendar:delete:(w[cplshumd]{0,8})$/)?.[1]
+  const document = update.message?.document
+  // Moodle's "Get calendar URL" link works without a password, so it must not stay in the chat.
+  const privateLink = /\/calendar\/export_execute\.php|[?&]authtoken=/i.test(update.message?.text ?? "")
+  if (cb ? !newLang && !goPath && !linkProvider && !offProvider && !sduKind && !sduAnswer && !calendarPath
+    : !command && !document && !privateLink) return
 
   await db.prepare("CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, lang TEXT NOT NULL CHECK(lang IN ('kk','ru','en')))").run()
 
   if (!cb) {
     const { lang, created } = await getUser(db,user.id)
+    const deadlinesPath = "wcmd"
+    if (privateLink) {
+      const t = texts[lang].calendar
+      const deleted = await api.deleteMessage(user.id,msg.message_id).catch(() => false)
+      const { text, options } = messageScreen(deadlinesPath,lang,deleted ? t.privateLink : t.privateLinkDelete)
+      await api.sendMessage(user.id,text,options)
+      return
+    }
+    if (document) {
+      const result = await importCalendar(db,user.id,api,document)
+      const screens = deadlineScreens(deadlinesPath,lang,await readCalendar(db,user.id),texts[lang].calendar.results[result])
+      for (const { text, options } of screens) await api.sendMessage(user.id,text,options)
+      return
+    }
     if (sduCode) {
       const account = sdu && await sduIdentity(db,user.id,sduCode,sdu)
       const { text, options } = account ? sduConfirmScreen(lang,sduCode,account) : messageScreen("wcu",lang,texts[lang].sdu.expired)
@@ -128,6 +148,15 @@ export async function handle(update: Update, db: D1Database, api: Api, moodle?: 
     await disconnect(db,user.id,offProvider as Provider)
     const { lang } = await getUser(db,user.id)
     await edit(api,user.id,msg.message_id,render(offPath,lang,user,await connectedAccounts(db,user.id)))
+    return
+  }
+
+  if (calendarPath || goPath?.endsWith("d")) {
+    const { lang } = await getUser(db,user.id)
+    if (calendarPath) await deleteCalendar(db,user.id)
+    const [first, ...rest] = deadlineScreens(calendarPath ?? goPath!,lang,await readCalendar(db,user.id))
+    await edit(api,user.id,msg.message_id,first)
+    for (const { text, options } of rest) await api.sendMessage(user.id,text,options)
     return
   }
 

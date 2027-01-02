@@ -1,11 +1,12 @@
 import { InlineKeyboard } from "grammy"
 import type { User } from "grammy/types"
+import type { Calendar } from "./calendar"
 import type { SduData, SduResult } from "./sdu"
 import { commandNames, texts, type Command, type Lang, type Provider } from "./locales"
 
 // Workers are stateless, so buttons carry the whole navigation path. Each letter is
 // a screen: w - welcome, c - connect, u - MySDU, m - Moodle, p - profile, l - language,
-// s - settings, h - help.
+// s - settings, h - help, d - Moodle deadlines.
 // For example, "wcs" is settings opened from connect, and Back leads to "wc".
 export const commandPath: Record<Command, string> = {
   start: "w", connect: "wc", profile: "wp", language: "wl", help: "wh"
@@ -61,6 +62,7 @@ export function render(path: string, lang: Lang, user: Pick<User, "first_name" |
       text = t.account.replace("{title}", `<b>${a.title}</b>`).replace("{status}", linked ? t.connected : t.notConnected)
       // A URL button is opened by Telegram itself, so the bot and the link status are not involved.
       keyboard.url(t.buttons.openPortal, a.portal).row()
+      if (a.id === "moodle") keyboard.text(t.calendar.buttons.open, open(path, "d")).row()
       if (linked && a.id === "mysdu") sduRow(keyboard, lang, path)
       if (linked) keyboard.text(t.buttons.disconnect.replace("{account}", a.name), `disconnect:${a.id}:${path}`)
       else keyboard.text(a.id === "mysdu" ? t.sdu.connect : t.buttons.linkAccount, `link:${a.id}:${path}`)
@@ -176,13 +178,52 @@ export function sduDataScreens(path: string, lang: Lang, data: SduResult) {
   }
   if (!lines.length) lines = ["", t.empty]
 
+  return split(title, lines).map((text, i, all) => i < all.length - 1
+    ? { text, options: { parse_mode: "HTML" as const } }
+    : messageScreen(path, lang, text))
+}
+
+// Telegram limits a message to 4096 characters.
+function split(title: string, lines: string[]) {
   const messages = [`<b>${title}</b>`]
   for (const line of lines) {
     const last = messages.length - 1
     if (messages[last].length + line.length > 3800) messages.push(line)
     else messages[last] += "\n" + line
   }
-  return messages.map((text, i) => i < messages.length - 1
+  return messages
+}
+
+// Kazakhstan has one time zone. Telegram does not tell bots where a student is.
+const clock = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Almaty", day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+})
+// The Workers runtime has no Kazakh month names, so they come from locales.ts.
+function localTime(lang: Lang, time: number) {
+  const p = Object.fromEntries(clock.formatToParts(time).map(({ type, value }) => [type, value]))
+  return `${Number(p.day)} ${texts[lang].calendar.months[Number(p.month) - 1]}, ${p.hour}:${p.minute}`
+}
+
+const hour = 60 * 60_000
+export function deadlineScreens(path: string, lang: Lang, calendar?: Calendar, note?: string) {
+  const t = texts[lang].calendar, now = Date.now()
+  const keyboard = new InlineKeyboard().url(t.buttons.export, "https://moodle.sdu.edu.kz/calendar/export.php").row()
+  if (calendar) keyboard.text(t.buttons.delete, "calendar:delete:" + path).row()
+  keyboard.text(texts[lang].buttons.back, go(path.slice(0, -1)))
+
+  const lines = note ? ["", note] : []
+  if (calendar) {
+    const upcoming = calendar.deadlines.filter(d => d.due >= now)
+    for (const d of upcoming) lines.push(`\n<b>${value(d.course)}</b>\n${value(d.title)}\n${localTime(lang, d.due)}`)
+    if (!upcoming.length) lines.push("", t.none)
+    lines.push("", t.importedAt.replace("{time}", localTime(lang, calendar.importedAt)))
+    // A file can be much older than its import, and then the import time alone would mislead.
+    if (calendar.importedAt - calendar.exportedAt > hour)
+      lines.push(t.exportedAt.replace("{time}", localTime(lang, calendar.exportedAt)))
+    lines.push(t.refresh)
+  } else lines.push("", t.howTo)
+
+  return split(t.title, lines).map((text, i, all) => i < all.length - 1
     ? { text, options: { parse_mode: "HTML" as const } }
-    : messageScreen(path, lang, text))
+    : html(text, keyboard))
 }

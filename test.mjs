@@ -110,7 +110,7 @@ for(const lang of langs){
    await bot.send("/connect")
    const [screen]=only(await bot.press(label),"editMessageText")
    assert.ok(text(screen).includes(label)&&text(screen).includes(status))
-   assert.deepEqual(names(screen[4]),[[b.openPortal],[action],[b.back]])
+   assert.deepEqual(names(screen[4]),[[b.openPortal],...label==="📚 Moodle"?[[texts[lang].calendar.buttons.open]]:[],[action],[b.back]])
    // A plain link: pressing it sends nothing to the bot.
    assert.deepEqual(rows(screen[4])[0][0],{text:b.openPortal,url})
    assert.ok(text(only(await bot.press(b.back),"editMessageText")[0]).includes("MySDU — "+off[lang]))
@@ -203,7 +203,7 @@ test("back returns to the previous screen and paths stay bounded",async()=>{
  await bot.send("/connect")
  for(let i=0;i<5;i++) for(const label of [b.settings,b.profile,b.connect]){
   const [,edit]=await bot.press(label)
-  assert.ok(rows(edit[4]).flat().every(x=>Buffer.byteLength(x.callback_data)<=64&&/^go:w[cplshum]{0,7}$/.test(x.callback_data)))
+  assert.ok(rows(edit[4]).flat().every(x=>Buffer.byteLength(x.callback_data)<=64&&/^go:w[cplshumd]{0,8}$/.test(x.callback_data)))
  }
  assert.equal(text((await bot.press(b.back))[1]),welcome.kk)
 })
@@ -225,7 +225,7 @@ test("profile does not expose the Telegram ID",async()=>{
 test("invalid callbacks are acknowledged and change nothing",async()=>{
  const bot=setup()
  await bot.send("/start")
- for(const data of ["lang:xx","lang:ru:x","go:","go:c","go:wx","go:wcplshumc","connect:other","link:moodle","link:other:wc","disconnect:moodle:x","junk",undefined])
+ for(const data of ["lang:xx","lang:ru:x","go:","go:c","go:wx","go:wcplshumdc","connect:other","link:moodle","link:other:wc","disconnect:moodle:x","junk",undefined])
   assert.deepEqual(await bot.click(data),[["answerCallbackQuery","q"]])
  assert.equal(bot.saved(),"kk")
 })
