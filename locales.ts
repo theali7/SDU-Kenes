@@ -1,6 +1,7 @@
 export type Lang = "kk" | "ru" | "en"
 export const commandNames = ["start", "connect", "profile", "language", "help"] as const
 export type Command = typeof commandNames[number]
+export type Provider = "mysdu" | "moodle"
 
 type Texts = {
   label: string
@@ -11,9 +12,13 @@ type Texts = {
   settings: string
   help: string
   notConnected: string
+  connected: string
+  signIn: string
+  connectDone: string
+  connectFailed: string
   comingSoon: string
   commands: Record<Command, string>
-  buttons: Record<"connect" | "profile" | "language" | "settings" | "back", string>
+  buttons: Record<"connect" | "profile" | "language" | "settings" | "back" | "signIn" | "disconnect", string>
 }
 
 // The key order defines the order of the language buttons.
@@ -40,6 +45,16 @@ export const texts: Record<Lang, Texts> = {
 
 SDU Kenes ботындағы қолжетімді командалар:`,
     notConnected: "Байланыстырылмаған",
+    connected: "Байланыстырылды",
+    signIn: `📚 <b>Moodle аккаунтын байланыстыру</b>
+
+1. Төмендегі батырманы басып, Moodle-дың ресми бетінде кір.
+2. Рұқсат беруге келісім бер.
+3. Telegram ашылғанда «Start» батырмасын бас.
+
+Сілтеме 10 минут жарамды. Бот құпиясөзіңді сұрамайды және көрмейді. Сілтемені ешкімге жіберме.`,
+    connectDone: "✅ {account} аккаунты байланыстырылды.",
+    connectFailed: "Аккаунт байланыстырылмады. Ботта /connect командасын ашып, қайталап көр.",
     comingSoon: "Бұл мүмкіндік әзірлену үстінде.",
     commands: {
       start: "Ботты іске қосу",
@@ -53,7 +68,9 @@ SDU Kenes ботындағы қолжетімді командалар:`,
       profile: "👤 Менің профилім",
       language: "🌐 Тілді өзгерту",
       settings: "⚙️ Баптаулар",
-      back: "⬅️ Артқа"
+      back: "⬅️ Артқа",
+      signIn: "🔐 Moodle-ге кіру",
+      disconnect: "❌ {account} ажырату"
     }
   },
   ru: {
@@ -78,6 +95,16 @@ SDU Kenes ботындағы қолжетімді командалар:`,
 
 Доступные команды бота SDU Kenes:`,
     notConnected: "Не подключён",
+    connected: "Подключён",
+    signIn: `📚 <b>Подключение аккаунта Moodle</b>
+
+1. Нажми кнопку ниже и войди на официальной странице Moodle.
+2. Подтверди доступ.
+3. Когда откроется Telegram, нажми «Start».
+
+Ссылка действует 10 минут. Бот не спрашивает и не видит твой пароль. Никому не пересылай ссылку.`,
+    connectDone: "✅ Аккаунт {account} подключён.",
+    connectFailed: "Аккаунт не подключён. Открой в боте команду /connect и попробуй ещё раз.",
     comingSoon: "Эта функция находится в разработке.",
     commands: {
       start: "Запустить бота",
@@ -91,7 +118,9 @@ SDU Kenes ботындағы қолжетімді командалар:`,
       profile: "👤 Мой профиль",
       language: "🌐 Изменить язык",
       settings: "⚙️ Настройки",
-      back: "⬅️ Назад"
+      back: "⬅️ Назад",
+      signIn: "🔐 Войти в Moodle",
+      disconnect: "❌ Отключить {account}"
     }
   },
   en: {
@@ -116,6 +145,16 @@ Language: {language}`,
 
 Available SDU Kenes bot commands:`,
     notConnected: "Not connected",
+    connected: "Connected",
+    signIn: `📚 <b>Connect your Moodle account</b>
+
+1. Press the button below and sign in on the official Moodle page.
+2. Approve access.
+3. When Telegram opens, press "Start".
+
+The link works for 10 minutes. The bot never asks for or sees your password. Do not forward the link.`,
+    connectDone: "✅ Your {account} account is connected.",
+    connectFailed: "The account was not connected. Open /connect in the bot and try again.",
     comingSoon: "This feature is under development.",
     commands: {
       start: "Start the bot",
@@ -129,7 +168,9 @@ Available SDU Kenes bot commands:`,
       profile: "👤 My profile",
       language: "🌐 Change language",
       settings: "⚙️ Settings",
-      back: "⬅️ Back"
+      back: "⬅️ Back",
+      signIn: "🔐 Sign in to Moodle",
+      disconnect: "❌ Disconnect {account}"
     }
   }
 }

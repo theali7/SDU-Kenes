@@ -1,8 +1,10 @@
 import { DatabaseSync } from "node:sqlite"
+import { readFileSync } from "node:fs"
 import test from "node:test"
 import assert from "node:assert/strict"
 import { GrammyError } from "grammy"
 import worker,{handle} from "./worker.ts"
+import { moodleConfig } from "./connect.ts"
 import { render } from "./screens.ts"
 import { texts } from "./locales.ts"
 
@@ -15,10 +17,12 @@ const names=options=>rows(options).map(row=>row.map(b=>b.text))
 const failure=description=>new GrammyError("failed",{ok:false,error_code:400,description},"editMessageText",{})
 
 // Runs updates against real SQLite and records every Telegram API call.
-function setup(user={}){
+const migration=readFileSync("migrations/0001_accounts.sql","utf8")
+function setup(user={},{before="",moodle}={}){
  const sql=new DatabaseSync(":memory:")
+ sql.exec(before+migration)
  const db={prepare(q){
-  const wrap=args=>({run:async()=>({meta:{changes:Number(sql.prepare(q).run(...args).changes)}}),first:async k=>sql.prepare(q).get(...args)?.[k]??null})
+  const wrap=args=>({run:async()=>({meta:{changes:Number(sql.prepare(q).run(...args).changes)}}),first:async k=>{const row=sql.prepare(q).get(...args);return (k?row?.[k]:row)??null},all:async()=>({results:sql.prepare(q).all(...args)})})
   return {...wrap([]),bind:(...args)=>wrap(args)}
  }}
  const from={id:1,is_bot:false,first_name:"Ali",...user}
@@ -31,7 +35,7 @@ function setup(user={}){
   if(name==="editMessageText") screen=args[3]
  }
  const api=Object.fromEntries(["sendMessage","editMessageText","answerCallbackQuery","setMyCommands"].map(n=>[n,record(n)]))
- const run=async update=>{ calls.length=0; await handle(update,db,api); return [...calls] }
+ const run=async update=>{ calls.length=0; await handle(update,db,api,moodle); return [...calls] }
  const chat={id:1,type:"private"}
  return {
   sql, db, api, errors, from,
@@ -259,8 +263,7 @@ test("Telegram errors",async()=>{
 })
 
 test("existing users and the current table are preserved",async()=>{
- const bot=setup()
- bot.sql.exec("CREATE TABLE users (id INTEGER PRIMARY KEY, lang TEXT NOT NULL CHECK(lang IN ('kk','ru','en'))); INSERT INTO users VALUES (1,'en'),(2,'ru')")
+ const bot=setup({},{before:"CREATE TABLE users (id INTEGER PRIMARY KEY, lang TEXT NOT NULL CHECK(lang IN ('kk','ru','en'))); INSERT INTO users VALUES (1,'en'),(2,'ru');"})
  for(const command of ["/start",...Object.keys(screens)]) await bot.send(command)
  await bot.press("⬅️ Back")
  assert.deepEqual(bot.sql.prepare("select * from users order by id").all().map(r=>({...r})),[{id:1,lang:"en"},{id:2,lang:"ru"}])
@@ -274,4 +277,128 @@ test("webhook route and secret",async()=>{
  assert.equal((await post("/telegram","secret",{BOT_TOKEN:"test"})).status,403)
  assert.equal((await post("/other","secret")).status,404)
  assert.equal((await post("/telegram","secret")).status,200)
+})
+
+const env={MOODLE_URL:"https://moodle.example/r.php/",MOODLE_CLIENT_ID:"bot",MOODLE_CLIENT_SECRET:"hidden"}
+const moodle=moodleConfig(env,"https://bot.example/telegram")
+const s256=async v=>Buffer.from(await crypto.subtle.digest("SHA-256",Buffer.from(v))).toString("base64url")
+
+// A stand-in for Moodle 5.3 that checks requests the way its OAuth 2 server does.
+function fakeMoodle(t,{userId="77",checkStatus=200}={}){
+ const seen=[], codes=new Map()
+ t.mock.method(globalThis,"fetch",async(input,init={})=>{
+  const url=new URL(input), body=init.body
+  seen.push(url.pathname)
+  const isClient=body?.get("client_id")==="bot"&&body.get("client_secret")==="hidden"
+  if(url.pathname==="/r.php/oauth2/token"){
+   const challenge=codes.get(body.get("code")); codes.delete(body.get("code"))
+   if(!isClient||!challenge||challenge!==await s256(body.get("code_verifier"))||body.get("redirect_uri")!==moodle.redirectUri) return new Response("{}",{status:400})
+   const jwt=["{}",JSON.stringify({sub:userId})].map(x=>Buffer.from(x).toString("base64url")).join(".")+".sig"
+   return Response.json({access_token:jwt,refresh_token:"refresh"})
+  }
+  if(url.pathname==="/r.php/oauth2/revoke") return new Response(null,{status:isClient&&body.get("token")==="refresh"?200:401})
+  if(url.pathname===`/r.php/api/rest/v2/user/${userId}/preferences`) return Response.json({},{status:checkStatus})
+  return new Response(null,{status:404})
+ })
+ return {seen,approve(link){
+  const q=new URL(link).searchParams
+  codes.set("code",q.get("code_challenge"))
+  return `${q.get("redirect_uri")}?code=code&state=${q.get("state")}`
+ }}
+}
+const callback=(bot,url)=>worker.fetch(new Request(url),{...env,DB:bot.db})
+const signIn=async bot=>{
+ await bot.send("/connect")
+ return rows(only(await bot.press("📚 Moodle"),"editMessageText")[0][4])[0][0].url
+}
+const payload=response=>"/start "+new URL(response.headers.get("location")).searchParams.get("start")
+const linked=bot=>bot.sql.prepare("select telegram_id,provider,external_id from accounts order by telegram_id").all().map(r=>Object.values(r).join())
+
+for(const lang of langs) test(`Moodle is linked only after confirmation and can be disconnected: ${lang}`,async t=>{
+ const bot=setup({},{moodle}), fake=fakeMoodle(t), l=texts[lang]
+ await bot.click("lang:"+lang)
+ const link=new URL(await signIn(bot))
+ assert.equal(link.origin+link.pathname,"https://moodle.example/r.php/oauth2/authorize")
+ assert.equal(link.searchParams.get("redirect_uri"),"https://bot.example/oauth/moodle/callback")
+ assert.equal(link.searchParams.get("code_challenge_method"),"S256")
+ assert.doesNotMatch(link.href,/hidden/)
+ const url=fake.approve(link), response=await callback(bot,url)
+ assert.equal(response.status,302)
+ assert.match(response.headers.get("location"),/^https:\/\/t\.me\/sdu_kenes_bot\?start=c_[\w-]{43}$/)
+ assert.equal(fake.seen.at(-1),"/r.php/oauth2/revoke")
+ assert.deepEqual(linked(bot),[])
+ assert.ok(text((await bot.send("/profile"))[0]).includes("Moodle — "+l.notConnected))
+ // The state cannot be used twice.
+ assert.equal((await callback(bot,url)).status,400)
+
+ const [done]=await bot.send(payload(response))
+ assert.ok(text(done).startsWith(l.connectDone.replace("{account}","Moodle")))
+ assert.ok(text(done).includes("MySDU — "+l.notConnected)&&text(done).includes("Moodle — "+l.connected))
+ assert.deepEqual(linked(bot),["1,moodle,77"])
+ assert.equal(bot.sql.prepare("select count(*) n from connect_requests").get().n,0)
+ assert.ok(text((await bot.send(payload(response)))[0]).startsWith(l.connectFailed))
+
+ await bot.send("/connect")
+ const [profile]=only(await bot.press("📚 Moodle"),"editMessageText")
+ const off=l.buttons.disconnect.replace("{account}","Moodle")
+ assert.deepEqual(names(profile[4]),[[l.buttons.connect],[off],[l.buttons.language],[l.buttons.back]])
+ const [edit]=only(await bot.press(off),"editMessageText")
+ assert.ok(text(edit).includes("Moodle — "+l.notConnected))
+ assert.deepEqual(linked(bot),[])
+ assert.equal(bot.saved(),lang)
+})
+
+test("another Telegram user cannot finish someone else's attempt",async t=>{
+ const bot=setup({},{moodle}), fake=fakeMoodle(t)
+ const start=payload(await callback(bot,fake.approve(await signIn(bot))))
+ bot.from.id=2
+ assert.ok(text((await bot.send(start,{id:2,type:"private"}))[0]).startsWith(texts.kk.connectFailed))
+ assert.deepEqual(linked(bot),[])
+})
+
+test("declined, expired, unknown and unconfirmed attempts link nothing",async t=>{
+ const bot=setup({},{moodle}), fake=fakeMoodle(t,{checkStatus:403})
+ const state=new URL(await signIn(bot)).searchParams.get("state")
+ const declined=await callback(bot,`${moodle.redirectUri}?error=access_denied&state=${state}`)
+ assert.equal(declined.status,400)
+ assert.equal(await declined.text(),texts.kk.connectFailed)
+ for(const query of ["","?code=code","?code=code&state=wrong"]) assert.equal((await callback(bot,moodle.redirectUri+query)).status,400)
+ const url=fake.approve(await signIn(bot))
+ bot.sql.exec("update connect_requests set expires_at=0")
+ assert.equal((await callback(bot,url)).status,400)
+ assert.deepEqual(fake.seen,[])
+ assert.equal((await callback(bot,fake.approve(await signIn(bot)))).status,502)
+ assert.equal(fake.seen.at(-1),"/r.php/oauth2/revoke") // Tokens are revoked after a failure too.
+ assert.equal(bot.sql.prepare("select count(*) n from connect_requests").get().n,0)
+ assert.deepEqual(linked(bot),[])
+})
+
+test("a Moodle account moves to the Telegram user who confirmed it last",async t=>{
+ const bot=setup({},{moodle}), fake=fakeMoodle(t)
+ bot.sql.exec("insert into accounts values (2,'moodle','77',0),(2,'mysdu','5',0)")
+ await bot.send(payload(await callback(bot,fake.approve(await signIn(bot)))))
+ assert.deepEqual(linked(bot),["1,moodle,77","2,mysdu,5"])
+})
+
+test("accounts are disconnected separately and only for the sender",async()=>{
+ const bot=setup()
+ bot.sql.exec("insert into accounts values (1,'moodle','7',0),(1,'mysdu','5',0),(2,'moodle','8',0)")
+ await bot.send("/profile")
+ await bot.press("❌ MySDU ажырату")
+ assert.deepEqual(linked(bot),["1,moodle,7","2,moodle,8"])
+})
+
+test("a failed reply does not lose the confirmed account",async t=>{
+ const bot=setup({},{moodle}), fake=fakeMoodle(t)
+ const start=payload(await callback(bot,fake.approve(await signIn(bot))))
+ bot.errors.sendMessage=failure("Internal Server Error")
+ await assert.rejects(bot.send(start))
+ delete bot.errors.sendMessage
+ assert.ok(text(only(await bot.send(start),"sendMessage")[0]).startsWith("✅"))
+})
+
+test("Moodle stays off until it is fully configured",async()=>{
+ for(const key of Object.keys(env)) assert.equal(moodleConfig({...env,[key]:undefined},"https://bot.example/"),undefined)
+ assert.equal(moodleConfig({...env,MOODLE_URL:"http://moodle.example"},"https://bot.example/"),undefined)
+ assert.equal((await worker.fetch(new Request(moodle.redirectUri),{})).status,404)
 })
