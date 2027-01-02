@@ -1,6 +1,6 @@
 import { InlineKeyboard } from "grammy"
 import type { User } from "grammy/types"
-import { commandNames, texts, type Command, type Lang } from "./locales"
+import { commandNames, texts, type Command, type Lang, type Provider } from "./locales"
 
 // Workers are stateless, so buttons carry the whole navigation path. Each letter is
 // a screen: w - welcome, c - connect, p - profile, l - language, s - settings, h - help.
@@ -9,9 +9,9 @@ export const commandPath: Record<Command, string> = {
   start: "w", connect: "wc", profile: "wp", language: "wl", help: "wh"
 }
 
-const accounts = [
-  { id: "mysdu", title: "🎓 MySDU" },
-  { id: "moodle", title: "📚 Moodle" }
+export const accounts: { id: Provider; name: string; title: string }[] = [
+  { id: "mysdu", name: "MySDU", title: "🎓 MySDU" },
+  { id: "moodle", name: "Moodle", title: "📚 Moodle" }
 ]
 
 const go = (path: string) => "go:" + path
@@ -32,10 +32,10 @@ function languageRow(lang: Lang, suffix = "") {
   return keyboard
 }
 
-export function render(path: string, lang: Lang, user: Pick<User, "first_name" | "last_name">) {
+export function render(path: string, lang: Lang, user: Pick<User, "first_name" | "last_name">, connected: Provider[] = []) {
   const t = texts[lang]
   const back = go(path.slice(0, -1))
-  const statuses = accounts.map(a => `${a.title} — ${t.notConnected}`)
+  const statuses = accounts.map(a => `${a.title} — ${connected.includes(a.id) ? t.connected : t.notConnected}`)
   let text: string
   let keyboard = new InlineKeyboard()
 
@@ -50,7 +50,9 @@ export function render(path: string, lang: Lang, user: Pick<User, "first_name" |
       text = t.profile.replace("{language}", t.label).replace("{name}", () => name)
         + "\n\n" + statuses.join("\n")
       keyboard.text(t.buttons.connect, open(path, "c")).row()
-        .text(t.buttons.language, open(path, "l")).row()
+      for (const a of accounts) if (connected.includes(a.id))
+        keyboard.text(t.buttons.disconnect.replace("{account}", a.name), `disconnect:${a.id}:${path}`).row()
+      keyboard.text(t.buttons.language, open(path, "l")).row()
         .text(t.buttons.back, back)
       break
     }
@@ -73,4 +75,10 @@ export function render(path: string, lang: Lang, user: Pick<User, "first_name" |
       keyboard = languageRow(lang)
   }
   return { text, options: { parse_mode: "HTML" as const, reply_markup: keyboard } }
+}
+
+export function signInScreen(lang: Lang, url: string) {
+  const t = texts[lang]
+  const keyboard = new InlineKeyboard().url(t.buttons.signIn, url).row().text(t.buttons.back, go("wc"))
+  return { text: t.signIn, options: { parse_mode: "HTML" as const, reply_markup: keyboard } }
 }
