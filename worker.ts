@@ -1,10 +1,16 @@
-import { Api, GrammyError } from "grammy"
+import { Api, GrammyError, InlineKeyboard } from "grammy"
 import type { Update } from "grammy/types"
-import { connectedAccounts, disconnect, finishConnect, forgetCode, moodleConfig, moodlePage, startMoodle, type Moodle, type MoodleEnv } from "./connect"
+import { connectedAccounts as linkedAccounts, disconnect, finishConnect, forgetCode, moodleConfig, moodlePage, startMoodle, type Moodle, type MoodleEnv } from "./connect"
 import { commandNames, texts, type Command, type Lang, type Provider } from "./locales"
-import { accounts, commandPath, linkScreen, render } from "./screens"
+import { accounts, commandPath, linkScreen, messageScreen, render, sduConfirmScreen, sduConsentScreen, sduDataScreens } from "./screens"
+import { cancelSdu, cleanUpSdu, confirmSdu, disconnectSdu, readSdu, sduConfig, sduConnected, sduIdentity, sduPage, startSdu, type Sdu, type SduData, type SduEnv } from "./sdu"
 
-type Env = MoodleEnv & { DB: D1Database; BOT_TOKEN: string; WEBHOOK_SECRET: string }
+type Env = MoodleEnv & SduEnv & { DB: D1Database; BOT_TOKEN: string; WEBHOOK_SECRET: string }
+
+async function connectedAccounts(db: D1Database, id: number): Promise<Provider[]> {
+  const [linked, sdu] = await Promise.all([linkedAccounts(db,id), sduConnected(db,id)])
+  return sdu ? [...linked, "mysdu"] : linked
+}
 
 async function getUser(db: D1Database, id: number) {
   const { meta } = await db.prepare("INSERT OR IGNORE INTO users VALUES (?, 'kk')").bind(id).run()
@@ -27,7 +33,7 @@ async function syncMenu(api: Api, chatId: number, lang: Lang) {
   }
 }
 
-export async function handle(update: Update, db: D1Database, api: Api, moodle?: Moodle) {
+export async function handle(update: Update, db: D1Database, api: Api, moodle?: Moodle, sdu?: Sdu) {
   const cb = update.callback_query
   const msg = cb ? cb.message : update.message
   const user = cb?.from ?? update.message?.from
@@ -45,12 +51,22 @@ export async function handle(update: Update, db: D1Database, api: Api, moodle?: 
   const [, offProvider, offPath] = cb?.data?.match(/^disconnect:(mysdu|moodle):(w[cplshum]{0,7})$/) ?? []
   // The one-time code from the page that Moodle returns to after sign-in.
   const connectCode = update.message?.text?.match(/^\/start c_([\w-]{43})$/)?.[1]
-  if (cb ? !newLang && !goPath && !linkProvider && !offProvider : !command) return
+  const [, sduKind, sduPath] = cb?.data?.match(/^sdu:(profile|schedule|transcript):(w[cplshum]{0,7})$/) ?? []
+  // The same kind of code, for SDU Platform. It only opens a question; "sdu:yes" connects.
+  const sduCode = update.message?.text?.match(/^\/start s_([\w-]{43})$/)?.[1]
+  const [, sduAnswer, sduAnswerCode] = cb?.data?.match(/^sdu:(yes(?=:)|no$)(?::([\w-]{43}))?$/) ?? []
+  if (cb ? !newLang && !goPath && !linkProvider && !offProvider && !sduKind && !sduAnswer : !command) return
 
   await db.prepare("CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, lang TEXT NOT NULL CHECK(lang IN ('kk','ru','en')))").run()
 
   if (!cb) {
     const { lang, created } = await getUser(db,user.id)
+    if (sduCode) {
+      const account = sdu && await sduIdentity(db,user.id,sduCode,sdu)
+      const { text, options } = account ? sduConfirmScreen(lang,sduCode,account) : messageScreen("wcu",lang,texts[lang].sdu.expired)
+      await api.sendMessage(user.id,text,options)
+      return
+    }
     const finished = connectCode && await finishConnect(db,user.id,connectCode)
     const { text: screen, options } = render(connectCode ? "wc" : commandPath[command!],lang,user,await connectedAccounts(db,user.id))
     const result = finished
@@ -69,7 +85,13 @@ export async function handle(update: Update, db: D1Database, api: Api, moodle?: 
     const id = linkProvider as Provider
     const { lang } = await getUser(db,user.id)
     const connected = await connectedAccounts(db,user.id)
-    // MySDU has no confirmed official way to link an account yet.
+    if (id === "mysdu" && sdu && !connected.includes(id)) {
+      const url = await startSdu(db,user.id,sdu)
+      await edit(api,user.id,msg.message_id,url
+        ? sduConsentScreen(linkPath,lang,url)
+        : messageScreen(linkPath,lang,texts[lang].sdu.unavailable))
+      return
+    }
     const url = id === "moodle" && moodle && !connected.includes(id) ? await startMoodle(db,user.id,moodle) : undefined
     await edit(api,user.id,msg.message_id,connected.includes(id)
       ? render(linkPath,lang,user,connected)
@@ -77,7 +99,32 @@ export async function handle(update: Update, db: D1Database, api: Api, moodle?: 
     return
   }
 
+  if (sduAnswer) {
+    const { lang } = await getUser(db,user.id)
+    const t = texts[lang].sdu
+    let text = t.cancelled
+    if (sduAnswer === "no") await cancelSdu(db,user.id,sdu)
+    // A repeated click or a retried update finds the account already connected.
+    else text = sdu && (await confirmSdu(db,user.id,sduAnswerCode,sdu) || await sduConnected(db,user.id)) ? t.done : t.expired
+    await edit(api,user.id,msg.message_id,messageScreen("wcu",lang,text))
+    return
+  }
+
+  if (sduKind) {
+    const { lang } = await getUser(db,user.id)
+    const t = texts[lang].sdu
+    if (sdu) await edit(api,user.id,msg.message_id,{ text: t.loading, options: { parse_mode: "HTML", reply_markup: new InlineKeyboard() } })
+    const data = sdu ? await readSdu(db,user.id,sduKind as SduData,sdu) : "unavailable"
+    const [first, ...rest] = typeof data === "string"
+      ? [messageScreen(sduPath,lang,data === "unavailable" ? t.dataUnavailable : t[data])]
+      : sduDataScreens(sduPath,lang,data)
+    await edit(api,user.id,msg.message_id,first)
+    for (const { text, options } of rest) await api.sendMessage(user.id,text,options)
+    return
+  }
+
   if (offProvider) {
+    if (offProvider === "mysdu") await disconnectSdu(db,user.id,sdu)
     await disconnect(db,user.id,offProvider as Provider)
     const { lang } = await getUser(db,user.id)
     await edit(api,user.id,msg.message_id,render(offPath,lang,user,await connectedAccounts(db,user.id)))
@@ -101,7 +148,7 @@ export async function handle(update: Update, db: D1Database, api: Api, moodle?: 
   ])
 }
 
-async function edit(api: Api, chatId: number, messageId: number, { text, options }: ReturnType<typeof render>) {
+async function edit(api: Api, chatId: number, messageId: number, { text, options }: { text: string; options: { parse_mode: "HTML"; reply_markup?: InlineKeyboard } }) {
   try {
     await api.editMessageText(chatId,messageId,text,options)
   } catch (e) {
@@ -114,7 +161,17 @@ async function edit(api: Api, chatId: number, messageId: number, { text, options
 export default {
   async fetch(request: Request, env: Env) {
     const moodle = moodleConfig(env,request.url)
+    const sdu = sduConfig(env,request.url)
     const url = new URL(request.url)
+    if (sdu && url.pathname !== "/telegram") {
+      try {
+        const page = await sduPage(request,env.DB,sdu)
+        if (page) return page
+      } catch {
+        console.error("SDU Platform sign-in page failed")
+        return new Response(null,{status:503})
+      }
+    }
     if (moodle && url.pathname !== "/telegram") {
       try {
         return await moodlePage(request,env.DB,moodle) ?? new Response(null,{status:404})
@@ -129,11 +186,17 @@ export default {
         request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== env.WEBHOOK_SECRET)
       return new Response(null,{status:403})
     try {
-      await handle(await request.json<Update>(),env.DB,new Api(env.BOT_TOKEN),moodle)
+      await handle(await request.json<Update>(),env.DB,new Api(env.BOT_TOKEN),moodle,sdu)
       return new Response("OK")
     } catch {
       console.error("Telegram update failed")
       return new Response(null,{status:503})
     }
+  },
+
+  async scheduled(_event: ScheduledController, env: Env) {
+    // Only the address of the provider matters here, so any address of the bot works.
+    const sdu = sduConfig(env,"https://bot.invalid/")
+    if (sdu) await cleanUpSdu(env.DB,sdu)
   }
 }

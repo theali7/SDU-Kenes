@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "Кеңестің қадірі — дер кезінде айтылғанында.",
   "scripts": {
-    "test": "node --import tsx --test test.mjs",
+    "test": "node --import tsx --test test.mjs sdu.test.mjs",
     "build": "npm test && tsc --noEmit --strict --skipLibCheck --target es2022 --module esnext --moduleResolution bundler --types @cloudflare/workers-types worker.ts"
   },
   "repository": {

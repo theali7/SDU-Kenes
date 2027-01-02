@@ -1,10 +1,9 @@
-import { DatabaseSync } from "node:sqlite"
-import { readFileSync } from "node:fs"
 import { createSign, generateKeyPairSync } from "node:crypto"
 import test from "node:test"
 import assert from "node:assert/strict"
 import { GrammyError } from "grammy"
-import worker,{handle} from "./worker.ts"
+import worker from "./worker.ts"
+import { setup } from "./test-setup.mjs"
 import { moodleConfig } from "./connect.ts"
 import { render } from "./screens.ts"
 import { texts } from "./locales.ts"
@@ -17,39 +16,6 @@ const rows=options=>options.reply_markup.inline_keyboard
 const names=options=>rows(options).map(row=>row.map(b=>b.text))
 const failure=description=>new GrammyError("failed",{ok:false,error_code:400,description},"editMessageText",{})
 
-// Runs updates against real SQLite and records every Telegram API call.
-const migration=readFileSync("migrations/0001_accounts.sql","utf8")
-function setup(user={},{before="",moodle,migrated=true}={}){
- const sql=new DatabaseSync(":memory:")
- sql.exec(before+(migrated?migration:""))
- const db={prepare(q){
-  const wrap=args=>({run:async()=>({meta:{changes:Number(sql.prepare(q).run(...args).changes)}}),first:async k=>{const row=sql.prepare(q).get(...args);return (k?row?.[k]:row)??null},all:async()=>({results:sql.prepare(q).all(...args)})})
-  return {...wrap([]),bind:(...args)=>wrap(args)}
- }}
- const from={id:1,is_bot:false,first_name:"Ali",...user}
- const calls=[], errors={}
- let screen
- const record=name=>async(...args)=>{
-  calls.push([name,...args])
-  if(errors[name]) throw errors[name]
-  if(name==="sendMessage") screen=args[2]
-  if(name==="editMessageText") screen=args[3]
- }
- const api=Object.fromEntries(["sendMessage","editMessageText","answerCallbackQuery","setMyCommands"].map(n=>[n,record(n)]))
- const run=async update=>{ calls.length=0; await handle(update,db,api,moodle); return [...calls] }
- const chat={id:1,type:"private"}
- return {
-  sql, db, api, errors, from,
-  send:(text,c=chat)=>run({message:{from,chat:c,text,message_id:5}}),
-  click:(data,c=chat)=>run({callback_query:{id:"q",from,data,message:{chat:c,message_id:9,reply_markup:screen?.reply_markup}}}),
-  press(label){
-   const button=rows(screen).flat().find(b=>b.text===label)
-   assert.ok(button,`no button ${label}`)
-   return this.click(button.callback_data)
-  },
-  saved:()=>sql.prepare("select lang from users where id=1").get()?.lang
- }
-}
 const text=call=>call[0]==="sendMessage"?call[2]:call[3]
 const only=(calls,name)=>calls.filter(c=>c[0]===name)
 
@@ -138,7 +104,7 @@ for(const lang of langs){
   bot.sql.exec("insert into accounts values (1,'moodle','7',0)")
   const before=JSON.stringify(linked(bot))
   for(const [label,url,status,action] of [
-   ["🎓 MySDU","https://my.sdu.edu.kz/",off[lang],b.linkAccount],
+   ["🎓 MySDU","https://my.sdu.edu.kz/",off[lang],texts[lang].sdu.connect],
    ["📚 Moodle","https://moodle.sdu.edu.kz/",texts[lang].connected,b.disconnect.replace("{account}","Moodle")]
   ]){
    await bot.send("/connect")
@@ -159,7 +125,7 @@ for(const lang of langs){
   for(const [label,id] of [["🎓 MySDU","mysdu"],["📚 Moodle","moodle"]]){
    await bot.send("/connect")
    await bot.press(label)
-   const [screen]=only(await bot.press(b.linkAccount),"editMessageText")
+   const [screen]=only(await bot.press(id==="mysdu"?texts[lang].sdu.connect:b.linkAccount),"editMessageText")
    assert.equal(text(screen),texts[lang].linkUnavailable[id])
    assert.deepEqual(names(screen[4]),[[b.openPortal],[b.back]])
   }
