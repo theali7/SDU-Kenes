@@ -1,8 +1,8 @@
 import { Api, GrammyError } from "grammy"
 import type { Update } from "grammy/types"
-import { callbackPath, connectedAccounts, disconnect, finishConnect, forgetCode, moodleCallback, moodleConfig, startMoodle, type Moodle, type MoodleEnv } from "./connect"
+import { connectedAccounts, disconnect, finishConnect, forgetCode, moodleConfig, moodlePage, startMoodle, type Moodle, type MoodleEnv } from "./connect"
 import { commandNames, texts, type Command, type Lang, type Provider } from "./locales"
-import { accounts, commandPath, render, signInScreen } from "./screens"
+import { accounts, commandPath, linkScreen, render } from "./screens"
 
 type Env = MoodleEnv & { DB: D1Database; BOT_TOKEN: string; WEBHOOK_SECRET: string }
 
@@ -32,19 +32,20 @@ export async function handle(update: Update, db: D1Database, api: Api, moodle?: 
   const msg = cb ? cb.message : update.message
   const user = cb?.from ?? update.message?.from
   const isPrivate = user && msg?.chat.type === "private" && msg.chat.id === user.id
-  // Account buttons are answered later, with a localized alert.
-  const account = isPrivate ? cb?.data?.match(/^connect:(mysdu|moodle)$/)?.[1] as Provider | undefined : undefined
-  if (cb && !account) await api.answerCallbackQuery(cb.id).catch(() => {})
+  if (cb) await api.answerCallbackQuery(cb.id).catch(() => {})
   if (!isPrivate) return
 
   const command = update.message?.text?.match(/^\/(start|connect|profile|language|help)(?:@sdu_kenes_bot)?(?:\s|$)/i)?.[1]?.toLowerCase() as Command | undefined
   // "lang:ru" comes from the welcome screen, "lang:ru:wcsl" from the language screen.
-  const [, newLang, langPath = "w"] = cb?.data?.match(/^lang:(kk|ru|en)(?::(w[cplsh]{0,5}))?$/) ?? []
-  const goPath = cb?.data?.match(/^go:(w[cplsh]{0,5})$/)?.[1]
-  const [, offProvider, offPath] = cb?.data?.match(/^disconnect:(mysdu|moodle):(w[cplsh]{0,5})$/) ?? []
+  const [, newLang, langPath = "w"] = cb?.data?.match(/^lang:(kk|ru|en)(?::(w[cplshum]{0,7}))?$/) ?? []
+  // "connect:mysdu" and "connect:moodle" come from messages sent by earlier versions.
+  const goPath = cb?.data?.match(/^go:(w[cplshum]{0,7})$/)?.[1]
+    ?? { "connect:mysdu": "wcu", "connect:moodle": "wcm" }[cb?.data ?? ""]
+  const [, linkProvider, linkPath] = cb?.data?.match(/^link:(mysdu|moodle):(w[cplshum]{0,7})$/) ?? []
+  const [, offProvider, offPath] = cb?.data?.match(/^disconnect:(mysdu|moodle):(w[cplshum]{0,7})$/) ?? []
   // The one-time code from the page that Moodle returns to after sign-in.
   const connectCode = update.message?.text?.match(/^\/start c_([\w-]{43})$/)?.[1]
-  if (cb ? !newLang && !goPath && !account && !offProvider : !command) return
+  if (cb ? !newLang && !goPath && !linkProvider && !offProvider : !command) return
 
   await db.prepare("CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, lang TEXT NOT NULL CHECK(lang IN ('kk','ru','en')))").run()
 
@@ -64,20 +65,15 @@ export async function handle(update: Update, db: D1Database, api: Api, moodle?: 
     return
   }
 
-  if (account) {
-    const { lang } = await getUser(db,user.id).catch(() => ({ lang: "kk" as Lang }))
-    // MySDU has no confirmed official way to link an account yet.
-    const config = account === "moodle" ? moodle : undefined
-    if (!config) {
-      await api.answerCallbackQuery(cb.id,{ text: texts[lang].comingSoon, show_alert: true }).catch(() => {})
-      return
-    }
-    await api.answerCallbackQuery(cb.id).catch(() => {})
+  if (linkProvider) {
+    const id = linkProvider as Provider
+    const { lang } = await getUser(db,user.id)
     const connected = await connectedAccounts(db,user.id)
-    // An account that is already connected can be disconnected on the profile screen.
-    await edit(api,user.id,msg.message_id,connected.includes(account)
-      ? render("wcp",lang,user,connected)
-      : signInScreen(lang,await startMoodle(db,user.id,config)))
+    // MySDU has no confirmed official way to link an account yet.
+    const url = id === "moodle" && moodle && !connected.includes(id) ? await startMoodle(db,user.id,moodle) : undefined
+    await edit(api,user.id,msg.message_id,connected.includes(id)
+      ? render(linkPath,lang,user,connected)
+      : linkScreen(linkPath,lang,id,url))
     return
   }
 
@@ -117,13 +113,16 @@ async function edit(api: Api, chatId: number, messageId: number, { text, options
 
 export default {
   async fetch(request: Request, env: Env) {
-    const url = new URL(request.url)
     const moodle = moodleConfig(env,request.url)
-    if (moodle && url.pathname === callbackPath && request.method === "GET")
-      return moodleCallback(url,env.DB,moodle).catch(() => {
-        console.error("Moodle callback failed")
+    const url = new URL(request.url)
+    if (moodle && url.pathname !== "/telegram") {
+      try {
+        return await moodlePage(request,env.DB,moodle) ?? new Response(null,{status:404})
+      } catch {
+        console.error("Moodle sign-in page failed")
         return new Response(null,{status:503})
-      })
+      }
+    }
     if (url.pathname !== "/telegram" || request.method !== "POST")
       return new Response(null,{status:404})
     if (!env.WEBHOOK_SECRET || !env.BOT_TOKEN ||

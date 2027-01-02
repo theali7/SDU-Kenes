@@ -3,15 +3,17 @@ import type { User } from "grammy/types"
 import { commandNames, texts, type Command, type Lang, type Provider } from "./locales"
 
 // Workers are stateless, so buttons carry the whole navigation path. Each letter is
-// a screen: w - welcome, c - connect, p - profile, l - language, s - settings, h - help.
+// a screen: w - welcome, c - connect, u - MySDU, m - Moodle, p - profile, l - language,
+// s - settings, h - help.
 // For example, "wcs" is settings opened from connect, and Back leads to "wc".
 export const commandPath: Record<Command, string> = {
   start: "w", connect: "wc", profile: "wp", language: "wl", help: "wh"
 }
 
-export const accounts: { id: Provider; name: string; title: string }[] = [
-  { id: "mysdu", name: "MySDU", title: "🎓 MySDU" },
-  { id: "moodle", name: "Moodle", title: "📚 Moodle" }
+type Account = { id: Provider; screen: string; name: string; title: string; portal: string }
+export const accounts: Account[] = [
+  { id: "mysdu", screen: "u", name: "MySDU", title: "🎓 MySDU", portal: "https://my.sdu.edu.kz/" },
+  { id: "moodle", screen: "m", name: "Moodle", title: "📚 Moodle", portal: "https://moodle.sdu.edu.kz/" }
 ]
 
 const go = (path: string) => "go:" + path
@@ -42,9 +44,21 @@ export function render(path: string, lang: Lang, user: Pick<User, "first_name" |
   switch (path.at(-1)) {
     case "c":
       text = [t.connect, ...statuses].join("\n\n")
-      for (const a of accounts) keyboard.text(a.title, "connect:" + a.id)
+      for (const a of accounts) keyboard.text(a.title, open(path, a.screen))
       keyboard.row().text(t.buttons.back, back).text(t.buttons.settings, open(path, "s"))
       break
+    case "u":
+    case "m": {
+      const a = accounts.find(a => a.screen === path.at(-1))!
+      const linked = connected.includes(a.id)
+      text = t.account.replace("{title}", `<b>${a.title}</b>`).replace("{status}", linked ? t.connected : t.notConnected)
+      // A URL button is opened by Telegram itself, so the bot and the link status are not involved.
+      keyboard.url(t.buttons.openPortal, a.portal).row()
+      if (linked) keyboard.text(t.buttons.disconnect.replace("{account}", a.name), `disconnect:${a.id}:${path}`)
+      else keyboard.text(t.buttons.linkAccount, `link:${a.id}:${path}`)
+      keyboard.row().text(t.buttons.back, back)
+      break
+    }
     case "p": {
       const name = escapeHtml([user.first_name, user.last_name].filter(Boolean).join(" "))
       text = t.profile.replace("{language}", t.label).replace("{name}", () => name)
@@ -77,8 +91,12 @@ export function render(path: string, lang: Lang, user: Pick<User, "first_name" |
   return { text, options: { parse_mode: "HTML" as const, reply_markup: keyboard } }
 }
 
-export function signInScreen(lang: Lang, url: string) {
+// Opened with "Link account". Without a sign-in URL it explains what SDU has to provide.
+export function linkScreen(path: string, lang: Lang, id: Provider, url?: string) {
   const t = texts[lang]
-  const keyboard = new InlineKeyboard().url(t.buttons.signIn, url).row().text(t.buttons.back, go("wc"))
-  return { text: t.signIn, options: { parse_mode: "HTML" as const, reply_markup: keyboard } }
+  const keyboard = new InlineKeyboard()
+  if (url) keyboard.url(t.buttons.signIn, url)
+  else keyboard.url(t.buttons.openPortal, accounts.find(a => a.id === id)!.portal)
+  keyboard.row().text(t.buttons.back, go(path))
+  return { text: url ? t.signIn : t.linkUnavailable[id], options: { parse_mode: "HTML" as const, reply_markup: keyboard } }
 }

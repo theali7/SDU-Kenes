@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite"
 import { readFileSync } from "node:fs"
+import { createSign, generateKeyPairSync } from "node:crypto"
 import test from "node:test"
 import assert from "node:assert/strict"
 import { GrammyError } from "grammy"
@@ -18,9 +19,9 @@ const failure=description=>new GrammyError("failed",{ok:false,error_code:400,des
 
 // Runs updates against real SQLite and records every Telegram API call.
 const migration=readFileSync("migrations/0001_accounts.sql","utf8")
-function setup(user={},{before="",moodle}={}){
+function setup(user={},{before="",moodle,migrated=true}={}){
  const sql=new DatabaseSync(":memory:")
- sql.exec(before+migration)
+ sql.exec(before+(migrated?migration:""))
  const db={prepare(q){
   const wrap=args=>({run:async()=>({meta:{changes:Number(sql.prepare(q).run(...args).changes)}}),first:async k=>{const row=sql.prepare(q).get(...args);return (k?row?.[k]:row)??null},all:async()=>({results:sql.prepare(q).all(...args)})})
   return {...wrap([]),bind:(...args)=>wrap(args)}
@@ -131,15 +132,39 @@ for(const lang of langs){
    screens["/help"][lang][0].split("\n").slice(4))
  })
 
- test(`account placeholder and settings: ${lang}`,async()=>{
-  const bot=setup()
+ test(`portals open without changing the link status: ${lang}`,async()=>{
+  const bot=setup(), b=texts[lang].buttons
   await bot.click("lang:"+lang)
+  bot.sql.exec("insert into accounts values (1,'moodle','7',0)")
+  const before=JSON.stringify(linked(bot))
+  for(const [label,url,status,action] of [
+   ["🎓 MySDU","https://my.sdu.edu.kz/",off[lang],b.linkAccount],
+   ["📚 Moodle","https://moodle.sdu.edu.kz/",texts[lang].connected,b.disconnect.replace("{account}","Moodle")]
+  ]){
+   await bot.send("/connect")
+   const [screen]=only(await bot.press(label),"editMessageText")
+   assert.ok(text(screen).includes(label)&&text(screen).includes(status))
+   assert.deepEqual(names(screen[4]),[[b.openPortal],[action],[b.back]])
+   // A plain link: pressing it sends nothing to the bot.
+   assert.deepEqual(rows(screen[4])[0][0],{text:b.openPortal,url})
+   assert.ok(text(only(await bot.press(b.back),"editMessageText")[0]).includes("MySDU — "+off[lang]))
+  }
+  assert.equal(JSON.stringify(linked(bot)),before)
+  assert.equal(bot.sql.prepare("select count(*) n from connect_requests").get().n,0)
+ })
+
+ test(`linking that SDU has not enabled is explained, and settings: ${lang}`,async()=>{
+  const bot=setup(), b=texts[lang].buttons
+  await bot.click("lang:"+lang)
+  for(const [label,id] of [["🎓 MySDU","mysdu"],["📚 Moodle","moodle"]]){
+   await bot.send("/connect")
+   await bot.press(label)
+   const [screen]=only(await bot.press(b.linkAccount),"editMessageText")
+   assert.equal(text(screen),texts[lang].linkUnavailable[id])
+   assert.deepEqual(names(screen[4]),[[b.openPortal],[b.back]])
+  }
+  assert.deepEqual(linked(bot),[])
   await bot.send("/connect")
-  for(const account of ["🎓 MySDU","📚 Moodle"])
-   assert.deepEqual(await bot.press(account),[["answerCallbackQuery","q",{text:{
-    kk:"Бұл мүмкіндік әзірлену үстінде.",ru:"Эта функция находится в разработке.",en:"This feature is under development."
-   }[lang],show_alert:true}]])
-  const b=texts[lang].buttons
   const [,edit]=await bot.press(b.settings)
   assert.equal(text(edit),{kk:"⚙️ <b>Баптаулар</b>",ru:"⚙️ <b>Настройки</b>",en:"⚙️ <b>Settings</b>"}[lang])
   assert.deepEqual(names(edit[4]),[[b.language],[b.profile],[b.back]])
@@ -212,7 +237,7 @@ test("back returns to the previous screen and paths stay bounded",async()=>{
  await bot.send("/connect")
  for(let i=0;i<5;i++) for(const label of [b.settings,b.profile,b.connect]){
   const [,edit]=await bot.press(label)
-  assert.ok(rows(edit[4]).flat().every(x=>Buffer.byteLength(x.callback_data)<=64&&/^(go:w[cplsh]{0,5}|connect:\w+)$/.test(x.callback_data)))
+  assert.ok(rows(edit[4]).flat().every(x=>Buffer.byteLength(x.callback_data)<=64&&/^go:w[cplshum]{0,7}$/.test(x.callback_data)))
  }
  assert.equal(text((await bot.press(b.back))[1]),welcome.kk)
 })
@@ -234,7 +259,7 @@ test("profile does not expose the Telegram ID",async()=>{
 test("invalid callbacks are acknowledged and change nothing",async()=>{
  const bot=setup()
  await bot.send("/start")
- for(const data of ["lang:xx","lang:ru:x","go:","go:c","go:wx","go:wcplshc","connect:other","junk",undefined])
+ for(const data of ["lang:xx","lang:ru:x","go:","go:c","go:wx","go:wcplshumc","connect:other","link:moodle","link:other:wc","disconnect:moodle:x","junk",undefined])
   assert.deepEqual(await bot.click(data),[["answerCallbackQuery","q"]])
  assert.equal(bot.saved(),"kk")
 })
@@ -309,7 +334,8 @@ function fakeMoodle(t,{userId="77",checkStatus=200}={}){
 const callback=(bot,url)=>worker.fetch(new Request(url),{...env,DB:bot.db})
 const signIn=async bot=>{
  await bot.send("/connect")
- return rows(only(await bot.press("📚 Moodle"),"editMessageText")[0][4])[0][0].url
+ await bot.press("📚 Moodle")
+ return rows(only(await bot.press(texts[bot.saved()].buttons.linkAccount),"editMessageText")[0][4])[0][0].url
 }
 const payload=response=>"/start "+new URL(response.headers.get("location")).searchParams.get("start")
 const linked=bot=>bot.sql.prepare("select telegram_id,provider,external_id from accounts order by telegram_id").all().map(r=>Object.values(r).join())
@@ -323,7 +349,7 @@ for(const lang of langs) test(`Moodle is linked only after confirmation and can 
  assert.equal(link.searchParams.get("code_challenge_method"),"S256")
  assert.doesNotMatch(link.href,/hidden/)
  const url=fake.approve(link), response=await callback(bot,url)
- assert.equal(response.status,302)
+ assert.equal(response.status,303)
  assert.match(response.headers.get("location"),/^https:\/\/t\.me\/sdu_kenes_bot\?start=c_[\w-]{43}$/)
  assert.equal(fake.seen.at(-1),"/r.php/oauth2/revoke")
  assert.deepEqual(linked(bot),[])
@@ -338,10 +364,9 @@ for(const lang of langs) test(`Moodle is linked only after confirmation and can 
  assert.equal(bot.sql.prepare("select count(*) n from connect_requests").get().n,0)
  assert.ok(text((await bot.send(payload(response)))[0]).startsWith(l.connectFailed))
 
- await bot.send("/connect")
- const [profile]=only(await bot.press("📚 Moodle"),"editMessageText")
+ const [profile]=await bot.send("/profile")
  const off=l.buttons.disconnect.replace("{account}","Moodle")
- assert.deepEqual(names(profile[4]),[[l.buttons.connect],[off],[l.buttons.language],[l.buttons.back]])
+ assert.deepEqual(names(profile[3]),[[l.buttons.connect],[off],[l.buttons.language],[l.buttons.back]])
  const [edit]=only(await bot.press(off),"editMessageText")
  assert.ok(text(edit).includes("Moodle — "+l.notConnected))
  assert.deepEqual(linked(bot),[])
@@ -401,4 +426,77 @@ test("Moodle stays off until it is fully configured",async()=>{
  for(const key of Object.keys(env)) assert.equal(moodleConfig({...env,[key]:undefined},"https://bot.example/"),undefined)
  assert.equal(moodleConfig({...env,MOODLE_URL:"http://moodle.example"},"https://bot.example/"),undefined)
  assert.equal((await worker.fetch(new Request(moodle.redirectUri),{})).status,404)
+})
+
+const ltiEnv={MOODLE_LTI_LAUNCH_URL:"https://moodle.example/mod/lti/launch.php?id=5",MOODLE_LTI_CLIENT_ID:"tool",MOODLE_LTI_DEPLOYMENT_ID:"3"}
+const lti=moodleConfig(ltiEnv,"https://bot.example/telegram")
+const keys=generateKeyPairSync("rsa",{modulusLength:2048}), otherKeys=generateKeyPairSync("rsa",{modulusLength:2048})
+const claim=name=>"https://purl.imsglobal.org/spec/lti/claim/"+name
+
+// Plays Moodle 4.5: the browser goes start -> login -> auth.php -> launch.
+async function launch(t,bot,link,{claims={},key=keys.privateKey,header={},cookie:useCookie=true}={}){
+ t.mock.method(globalThis,"fetch",async url=>{
+  assert.equal(url,"https://moodle.example/mod/lti/certs.php")
+  return Response.json({keys:[{...keys.publicKey.export({format:"jwk"}),kid:"k",alg:"RS256"}]})
+ })
+ const visit=(url,body,cookie)=>worker.fetch(new Request(url,{method:body?"POST":"GET",body:body&&new URLSearchParams(body),headers:cookie?{Cookie:cookie}:{}}),{...ltiEnv,DB:bot.db})
+ const start=await visit(link)
+ assert.equal(start.headers.get("location"),ltiEnv.MOODLE_LTI_LAUNCH_URL)
+ assert.match(start.headers.get("set-cookie"),/^__Host-moodle=[\w-]{43}; Path=\/; Secure; HttpOnly; SameSite=None/)
+ const cookie=useCookie?start.headers.get("set-cookie").split(";")[0]:undefined
+ const login=await visit("https://bot.example/lti/moodle/login",{iss:"https://moodle.example",client_id:"tool",login_hint:"77",lti_message_hint:"{}"},cookie)
+ if(login.status!==303) return login
+ const auth=new URL(login.headers.get("location")), q=Object.fromEntries(auth.searchParams)
+ assert.equal(auth.origin+auth.pathname,"https://moodle.example/mod/lti/auth.php")
+ assert.equal(q.redirect_uri,"https://bot.example/lti/moodle/launch")
+ const body=[{alg:"RS256",kid:"k",...header},{iss:"https://moodle.example",aud:"tool",sub:"77",nonce:q.nonce,exp:Date.now()/1000+60,
+  [claim("deployment_id")]:"3",[claim("message_type")]:"LtiResourceLinkRequest",...claims}].map(x=>Buffer.from(JSON.stringify(x)).toString("base64url")).join(".")
+ const id_token=body+"."+createSign("SHA256").update(body).sign(key,"base64url")
+ const send=()=>visit(q.redirect_uri,{state:q.state,id_token},cookie)
+ const response=await send()
+ assert.equal((await send()).status,400) // A launch cannot be replayed.
+ return response
+}
+
+test("LTI links the Moodle account only for the Telegram user who started",async t=>{
+ const bot=setup({},{moodle:lti})
+ bot.sql.exec("insert into accounts values (1,'mysdu','5',0)")
+ const response=await launch(t,bot,await signIn(bot))
+ assert.equal(response.status,303)
+ assert.deepEqual(linked(bot),["1,mysdu,5"])
+ bot.from.id=2
+ assert.ok(text((await bot.send(payload(response),{id:2,type:"private"}))[0]).startsWith(texts.kk.connectFailed))
+ assert.deepEqual(linked(bot),["1,mysdu,5"])
+ bot.from.id=1
+ assert.ok(text((await bot.send(payload(response)))[0]).startsWith("✅"))
+ assert.deepEqual(linked(bot).sort(),["1,moodle,77","1,mysdu,5"])
+ await bot.send("/profile")
+ await bot.press("❌ Moodle ажырату")
+ assert.deepEqual(linked(bot),["1,mysdu,5"])
+})
+
+test("LTI rejects forged, mismatched and expired statements",async t=>{
+ const bot=setup({},{moodle:lti})
+ for(const options of [
+  {key:otherKeys.privateKey},{header:{alg:"none"}},{header:{kid:"x"}},
+  {claims:{iss:"https://evil.example"}},{claims:{aud:"other"}},{claims:{nonce:"x"}},{claims:{exp:1}},{claims:{exp:undefined}},
+  {claims:{sub:undefined}},{claims:{[claim("deployment_id")]:"4"}},{claims:{[claim("message_type")]:"other"}}
+ ]) assert.equal((await launch(t,bot,await signIn(bot),options)).status,502,JSON.stringify(options))
+ // The tool opened in another browser, or directly in Moodle.
+ assert.equal((await launch(t,bot,await signIn(bot),{cookie:false})).status,400)
+ assert.deepEqual(linked(bot),[])
+})
+
+test("menus work before the D1 migration is applied",async()=>{
+ const bot=setup({},{migrated:false})
+ for(const [command,expected] of Object.entries(screens)) assert.equal(text(only(await bot.send(command),"sendMessage")[0]),expected.kk[0])
+ assert.equal(only(await bot.click("lang:ru"),"editMessageText").length,1)
+ assert.equal(bot.saved(),"ru")
+})
+
+test("account buttons in old messages open the new screens",async()=>{
+ const bot=setup()
+ await bot.send("/start")
+ assert.deepEqual(only(await bot.click("connect:mysdu"),"editMessageText")[0][4],render("wcu","kk",bot.from).options)
+ assert.deepEqual(only(await bot.click("connect:moodle"),"editMessageText")[0][4],render("wcm","kk",bot.from).options)
 })
